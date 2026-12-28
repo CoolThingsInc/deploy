@@ -1,0 +1,240 @@
+{
+  "$id": "https://deploy.coolthings.fyi/v1.json",
+  "title": "CoolThings deploy.yaml",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "const": "https://deploy.coolthings.fyi/v1.json"
+    },
+    "version": {
+      "description": "1 if omitted.",
+      "type": "number",
+      "const": 1
+    },
+    "preDeploy": {
+      "description": "Runs before a new version starts, for example migrations: on every push, promote and retry, never on a rollback. The same commit can run it more than once, so a second run must do no harm. The old version works meanwhile. If it fails, the old version stays. Ten minutes at most.",
+      "type": "object",
+      "properties": {
+        "service": {
+          "type": "string",
+          "description": "It runs in the image and with the variables of this service, without its storage."
+        },
+        "command": {
+          "minItems": 1,
+          "maxItems": 64,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "description": "One word per item, no shell."
+        }
+      },
+      "required": [
+        "service",
+        "command"
+      ],
+      "additionalProperties": false
+    },
+    "services": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z]([a-z0-9-]{0,28}[a-z0-9])?$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "build": {
+            "description": "Folder with the Dockerfile, or an object. Services with the same build run the same image.",
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(\\.|(?!\\.\\.?(\\/|$))[A-Za-z0-9._@+-]+(\\/(?!\\.\\.?(\\/|$))[A-Za-z0-9._@+-]+)*)$"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "context": {
+                    "description": "Folder with everything the Dockerfile copies. The root of the repository if omitted.",
+                    "type": "string",
+                    "pattern": "^(\\.|(?!\\.\\.?(\\/|$))[A-Za-z0-9._@+-]+(\\/(?!\\.\\.?(\\/|$))[A-Za-z0-9._@+-]+)*)$"
+                  },
+                  "dockerfile": {
+                    "description": "Path of the Dockerfile inside context. Dockerfile if omitted.",
+                    "type": "string",
+                    "pattern": "^(\\.|(?!\\.\\.?(\\/|$))[A-Za-z0-9._@+-]+(\\/(?!\\.\\.?(\\/|$))[A-Za-z0-9._@+-]+)*)$"
+                  },
+                  "target": {
+                    "description": "Stage of the Dockerfile to build.",
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*$"
+                  },
+                  "args": {
+                    "description": "Build arguments. Never secrets: they stay in the image. Stage and prod run the same image, so they get the same values.",
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+                    },
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            ]
+          },
+          "image": {
+            "description": "A ready image instead of build, pinned with its digest.",
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._\\/-]*(:[A-Za-z0-9_][A-Za-z0-9._-]*)?@sha256:[a-f0-9]{64}$"
+          },
+          "command": {
+            "description": "Replaces CMD of the image and keeps its ENTRYPOINT. One word per item, no shell.",
+            "minItems": 1,
+            "maxItems": 64,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            }
+          },
+          "port": {
+            "description": "The port the service listens on, also given to it as PORT. Other services reach it at http://<service>:<port>. Leave it out for a worker.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "health": {
+            "description": "Path that answers 200 by itself, without a redirect, when the service is ready, or an object. Required together with build and port.",
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\/[A-Za-z0-9._\\/-]{0,254}$"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "pattern": "^\\/[A-Za-z0-9._\\/-]{0,254}$",
+                    "description": "Answers 200 by itself, without a redirect, when the service is ready."
+                  },
+                  "port": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535,
+                    "description": "The port that answers, if it is not the port of the service. It gets no address, and other products and the internet cannot reach it."
+                  }
+                },
+                "required": [
+                  "path",
+                  "port"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "startTimeout": {
+            "description": "Seconds to wait for health, from 10 to 180. 120 if omitted.",
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 180
+          },
+          "stopTimeout": {
+            "description": "Seconds between SIGTERM and the end of the process. 30 if omitted.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 120
+          },
+          "single": {
+            "description": "Never two copies at once: an update stops the old one first. For a Telegram bot, for example.",
+            "type": "boolean"
+          },
+          "schedule": {
+            "description": "Runs the service at these times in UTC instead of all the time. It has to end within an hour. A run is skipped while the last one goes on. Off on stage until the owner turns it on.",
+            "type": "string",
+            "pattern": "^(\\*\\/(5|6|10|12|15|20|30)|[0-5]?\\d) (\\*(\\/([1-9]|1\\d|2[0-3]))?|([01]?\\d|2[0-3])(-([01]?\\d|2[0-3]))?(,([01]?\\d|2[0-3])(-([01]?\\d|2[0-3]))?)*) (\\*|(0?[1-9]|[12]\\d|3[01])(-(0?[1-9]|[12]\\d|3[01]))?(,(0?[1-9]|[12]\\d|3[01])(-(0?[1-9]|[12]\\d|3[01]))?)*) (\\*|(0?[1-9]|1[0-2])(-(0?[1-9]|1[0-2]))?(,(0?[1-9]|1[0-2])(-(0?[1-9]|1[0-2]))?)*) (\\*|([0-6])(-([0-6]))?(,([0-6])(-([0-6]))?)*)$"
+          },
+          "database": {
+            "description": "Gives the service a database, with its address in DATABASE_URL. Services of a product share one. It is copied every hour. Removing the line leaves the database and its data alone.",
+            "type": "string",
+            "enum": [
+              "postgres"
+            ]
+          },
+          "storage": {
+            "description": "Folder that survives restarts and updates. Everything else in the container is lost. The service then runs as one copy.",
+            "type": "string",
+            "maxLength": 200
+          },
+          "env": {
+            "description": "Where the variables come from that the service cannot start without. Never values.",
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+            },
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "required": {
+                      "type": "boolean",
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "required"
+                  ],
+                  "additionalProperties": false,
+                  "description": "The owner enters it in the platform, and the release waits for it."
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "generate": {
+                      "type": "boolean",
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "generate"
+                  ],
+                  "additionalProperties": false,
+                  "description": "The platform makes it up once for each environment: 32 random bytes as base64url. Releases and rollbacks never change it."
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "from": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "from"
+                  ],
+                  "additionalProperties": false,
+                  "description": "The value the variable of the same name has in this service, where it is required or generated."
+                }
+              ]
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "description": "Everything the product runs, by name. A new name means a new service with an empty folder."
+    }
+  },
+  "required": [
+    "services"
+  ],
+  "additionalProperties": false
+}

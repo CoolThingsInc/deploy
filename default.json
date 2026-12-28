@@ -1,0 +1,9 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "For products without Renovate. Proposes new versions of the shared build and turns off everything else.",
+  "enabledManagers": ["github-actions"],
+  "packageRules": [
+    {"matchPackageNames": ["*"], "enabled": false},
+    {"matchPackageNames": ["CoolThingsInc/deploy"], "enabled": true}
+  ]
+}

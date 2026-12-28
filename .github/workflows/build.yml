@@ -1,0 +1,229 @@
+# Builds, tests and publishes the images of a product. A push to main publishes, anything else only builds and tests.
+#
+#   on: {push: {branches: [main]}, pull_request: {}}
+#   permissions: {contents: read, packages: write}
+#   jobs:
+#     deploy:
+#       uses: CoolThingsInc/deploy/.github/workflows/build.yml@<tag>
+#       with: {test: mise run test}
+#
+# From deploy.yaml it reads only services.*.build. The platform checks the rest.
+name: Build
+
+on:
+  workflow_call:
+    inputs:
+      test:
+        description: >-
+          Shell command that tests the images, run once in the root of the repository. TEST_IMAGES maps every service
+          with a build to its local image as JSON. If they all share one image, TEST_IMAGE is that image.
+        type: string
+        default: ''
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  candidate:
+    name: Build and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      images: ${{ steps.built.outputs.images }}
+    steps:
+      - name: Check out the exact run commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read deploy.yaml
+        run: |
+          fail() { echo "::error file=deploy.yaml::$*"; exit 1; }
+          [[ -f deploy.yaml ]] || fail 'The repository has no deploy.yaml in its root.'
+          yq -o=json 'explode(.)' deploy.yaml > "$RUNNER_TEMP/deploy.json" 2> "$RUNNER_TEMP/problem" ||
+            fail "This is not valid YAML. $(head -n 1 "$RUNNER_TEMP/problem")"
+          # [{target, build, images: [{service, image}]}], one for each build however many services share it.
+          jq -ces --arg package "ghcr.io/${GITHUB_REPOSITORY,,}" --arg tag "$GITHUB_SHA" '
+            def fail: halt_error(1);
+            def inside: type == "string" and
+              test("\\A(\\.|(?!\\.\\.?(/|\\z))[A-Za-z0-9._@+-]+(/(?!\\.\\.?(/|\\z))[A-Za-z0-9._@+-]+)*)\\z");
+            if length != 1 then "Keep exactly one YAML document in the file." | fail end
+            | (.[0] | objects | .services | objects) // ("services must list the services of the product." | fail)
+            | [to_entries[] | select(.value | type == "object" and has("build")) | {service: .key, build: .value.build}]
+            | if length == 0 then "No service has a build." | fail end
+            | map(.service as $service | "\($service | tojson).build" as $field
+                # The name of the service becomes a part of the image name.
+                | if $service | test("\\A[a-z]([a-z0-9-]{0,28}[a-z0-9])?\\z") | not
+                  then "\($service | tojson) is not a name of a service: up to 30 lowercase letters, digits and hyphens." | fail end
+                | .build |= ((strings | {context: .}) // objects // ("\($field) must be a folder or an object." | fail)
+                    | {context: ".", dockerfile: "Dockerfile", args: {}} + .
+                    | (keys - ["args", "context", "dockerfile", "target"])[0] as $other
+                    | if $other then "\($field) has \($other | tojson). This version of the build does not know it." | fail end
+                    | if .context | inside | not then "\($field) must be . or a folder such as apps/web, not \(.context | tojson)." | fail end
+                    | if (.dockerfile | inside | not) or .dockerfile == "." then "\($field).dockerfile must be a path inside the build folder." | fail end
+                    | if has("target") and (.target | type != "string" or (test("\\A[A-Za-z0-9_][A-Za-z0-9_.-]*\\z") | not))
+                      then "\($field).target must be the name of a stage." | fail end
+                    | if .args | type != "object" or any(.[]; type != "string") or any(keys[]; test("\\A[A-Za-z_][A-Za-z0-9_]{0,127}\\z") | not)
+                      then "\($field).args must map names to strings. Quote numbers, true and false." | fail end))
+            | group_by(.build) | map({target: .[0].service, build: .[0].build,
+                images: map({service, image: "\($package)/\(.service):\($tag)"})})
+          ' "$RUNNER_TEMP/deploy.json" > "$RUNNER_TEMP/plan.json" 2> "$RUNNER_TEMP/problem" || fail "$(cat "$RUNNER_TEMP/problem")"
+          while read -r service dockerfile; do
+            [[ -f $dockerfile ]] || fail "$service: there is no $dockerfile."
+          done < <(jq -r '.[] | "\(.target) \(.build | "\(.context)/\(.dockerfile)" | ltrimstr("./"))"' "$RUNNER_TEMP/plan.json")
+          jq --arg tag "$GITHUB_SHA" --arg source "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" '
+            # Bake would fill in ${…} and %{…} itself.
+            def literal: gsub("\\$\\{"; "$${") | gsub("%\\{"; "%%{");
+            {group: {default: {targets: map(.target)}},
+             target: (map({key: .target, value: (.build + {
+               args: (.build.args | map_values(literal)),
+               tags: (.images | map(.image)), platforms: ["linux/amd64"],
+               labels: {"org.opencontainers.image.source": $source, "org.opencontainers.image.revision": $tag},
+               "cache-from": ["type=gha,scope=\(.target)"], "cache-to": ["type=gha,scope=\(.target),mode=max"]
+             })}) | from_entries)}' "$RUNNER_TEMP/plan.json" > "$RUNNER_TEMP/bake.json"
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build the images
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: 'false'
+        with:
+          source: .
+          files: ${{ runner.temp }}/bake.json
+          load: true
+          provenance: false
+          sbom: false
+      - name: Remember what was built
+        id: built
+        run: |
+          jq -r '.[].images[] | "\(.service) \(.image)"' "$RUNNER_TEMP/plan.json" | while read -r service image; do
+            id=$(docker image inspect --format '{{.Id}}' "$image")
+            jq -n --arg service "$service" --arg image "$image" --arg id "$id" '{$service, $image, $id}'
+          done | jq -cs . > "$RUNNER_TEMP/built.json"
+          echo "images=$(cat "$RUNNER_TEMP/built.json")" >> "$GITHUB_OUTPUT"
+      - name: Set up the tools of the product
+        if: inputs.test != '' && (hashFiles('mise.toml', '.mise.toml') != '' || startsWith(inputs.test, 'mise '))
+        uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+        with:
+          install: ${{ hashFiles('mise.toml', '.mise.toml') != '' }}
+      - name: Test the images
+        if: inputs.test != ''
+        env:
+          TEST: ${{ inputs.test }}
+          IMAGES: ${{ steps.built.outputs.images }}
+        run: |
+          TEST_IMAGES=$(jq -c 'map({key: .service, value: .image}) | from_entries' <<< "$IMAGES")
+          export TEST_IMAGES
+          if [[ $(jq 'map(.id) | unique | length' <<< "$IMAGES") == 1 ]]; then
+            TEST_IMAGE=$(jq -r 'first(.[])' <<< "$TEST_IMAGES")
+            export TEST_IMAGE
+          fi
+          env -u IMAGES -u TEST bash -euo pipefail -c "$TEST"
+      - name: Save the tested images
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          IMAGES: ${{ steps.built.outputs.images }}
+        run: |
+          names=()
+          while read -r name id; do
+            if [[ $(docker image inspect --format '{{.Id}}' "$name") != "$id" ]]; then
+              echo "::error::The test has replaced $name. Only the image built before it can be published."
+              exit 1
+            fi
+            names+=("$name")
+          done < <(jq -r '.[] | "\(.image) \(.id)"' <<< "$IMAGES")
+          docker image save --platform linux/amd64 --output "$RUNNER_TEMP/candidate.tar" "${names[@]}"
+      - name: Upload the tested images
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coolthings-candidate
+          path: ${{ runner.temp }}/candidate.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+
+  # The only job that may write packages. It never runs code of the product.
+  publish:
+    name: Publish
+    needs: candidate
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      packages: write
+    env:
+      IMAGES: ${{ needs.candidate.outputs.images }}
+    steps:
+      # GitHub drops an output that looks like a secret, and an empty list would publish nothing and pass.
+      - name: Check the list of images
+        run: |
+          jq -e 'type == "array" and length > 0 and all(.[]; [.service, .image, .id] | all(.[]; type == "string" and length > 0))' <<< "$IMAGES" > /dev/null || {
+            echo '::error::The list of the tested images did not arrive. Choose Re-run all jobs.'
+            exit 1
+          }
+      - name: Download the tested images
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coolthings-candidate
+          path: ${{ runner.temp }}/candidate
+      - name: Load the tested images
+        run: |
+          if [[ ! -f $RUNNER_TEMP/candidate/candidate.tar ]]; then
+            echo '::error::These images are already published. To build them again, choose Re-run all jobs.'
+            exit 1
+          fi
+          docker image load --input "$RUNNER_TEMP/candidate/candidate.tar"
+          while read -r name id; do
+            loaded=$(docker image inspect --format '{{.Id}}' "$name")
+            if [[ $loaded != "$id" ]]; then
+              echo "::error::$name is $loaded and not the tested image $id."
+              exit 1
+            fi
+          done < <(jq -r '.[] | "\(.image) \(.id)"' <<< "$IMAGES")
+      - name: Publish the tested images
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          DOCKER_CONFIG=$(mktemp -d)
+          export DOCKER_CONFIG
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GHCR_TOKEN"
+          published='{}'
+          while read -r service image; do
+            docker image push --platform linux/amd64 "$image"
+            digest=$(docker image inspect --format '{{json .RepoDigests}}' "$image" | jq -er --arg package "${image%:*}@" '
+              [.[] | select(startswith($package))] | select(length == 1) | .[0] | select(test("@sha256:[a-f0-9]{64}$"))')
+            published=$(jq -c --arg service "$service" --arg digest "$digest" '.[$service] = $digest' <<< "$published")
+          done < <(jq -r '.[] | "\(.service) \(.image)"' <<< "$IMAGES")
+          # The attempt that published. A later one can only have repeated other jobs.
+          jq -n --arg commit "$GITHUB_SHA" --argjson attempt "$GITHUB_RUN_ATTEMPT" --argjson images "$published" \
+            '{version: 1, $commit, $attempt, $images}' > "$RUNNER_TEMP/release.json"
+          {
+            echo '### Published'
+            echo
+            jq -r '.images | to_entries[] | "- `\(.key)`: `\(.value)`"' "$RUNNER_TEMP/release.json"
+          } >> "$GITHUB_STEP_SUMMARY"
+      # The platform takes the release from here.
+      - name: Upload release.json
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coolthings-release
+          path: ${{ runner.temp }}/release.json
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: true
+      # Artifacts share a small allowance of the organization, and these images are in the registry by now.
+      - name: Free the space of the tested images
+        run: echo 'Published. The images are in the registry.' > "$RUNNER_TEMP/published.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coolthings-candidate
+          path: ${{ runner.temp }}/published.txt
+          retention-days: 1
+          overwrite: true
