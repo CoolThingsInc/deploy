@@ -1,6 +1,6 @@
 # Deploying a product
 
-Push to `main`. The images are built, tested and then run on stage by themselves. In prod the same images run after the owner confirms this commit. For a product without stage the owner can turn that off, and then every push goes to prod. The check **CoolThings** on the commit says how it ended and what to do.
+Push to `main`. The images are built, tested and then run on stage by themselves. In prod the same images run after the owner confirms this commit. The check **CoolThings** on the commit says how it ended and what to do.
 
 A product needs two files. The owner of the platform gives it access to the repository once.
 
