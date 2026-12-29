@@ -170,7 +170,7 @@
             ]
           },
           "storage": {
-            "description": "Folder that survives restarts and updates. Everything else in the container is lost. The service then runs as one copy.",
+            "description": "Folder that survives restarts and updates. Any user of the container can write to it. It is copied every hour, SQLite files too. Everything else in the container is lost. The service then runs as one copy.",
             "type": "string",
             "maxLength": 200
           },

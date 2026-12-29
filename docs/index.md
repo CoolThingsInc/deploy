@@ -1,6 +1,6 @@
 # Deploying a product
 
-Push to `main`. The images are built, tested and then run on stage by themselves. In prod the same images run after the owner confirms this commit. The check **CoolThings** on the commit says how it ended and what to do.
+Push to `main`. The images are built, tested and then run on stage by themselves. In prod the same images run after the owner confirms this commit. The owner can also connect a product without stage, for example a bot that has only one token: then every build waits for the owner. The check **CoolThings** on the commit says how it ended and what to do.
 
 A product needs two files. The owner of the platform gives it access to the repository once.
 
@@ -68,7 +68,7 @@ The first line gives hints in the editor, from https://deploy.coolthings.fyi/v1.
 | `single` | Never two copies at once: an update stops the old one first. For a Telegram bot, for example. |
 | `schedule` | Runs the service at these times in UTC instead of all the time. It has to end within an hour. A run is skipped while the last one goes on. Off on stage until the owner turns it on. |
 | `database` | Gives the service a database, with its address in DATABASE_URL. Services of a product share one. It is copied every hour. Removing the line leaves the database and its data alone. |
-| `storage` | Folder that survives restarts and updates. Everything else in the container is lost. The service then runs as one copy. |
+| `storage` | Folder that survives restarts and updates. Any user of the container can write to it. It is copied every hour, SQLite files too. Everything else in the container is lost. The service then runs as one copy. |
 | `env` | Where the variables come from that the service cannot start without. Never values. |
 
 ### `build` as an object
@@ -95,20 +95,25 @@ The first line gives hints in the editor, from https://deploy.coolthings.fyi/v1.
 | `{generate: true}` | The platform makes it up once for each environment: 32 random bytes as base64url. Releases and rollbacks never change it. |
 | `{from: <service>}` | The value the variable of the same name has in this service, where it is required or generated. |
 
-Domains, values of variables, memory and the number of copies are set in the platform, not here.
+Domains, values of variables, memory and the number of copies are set in the platform, not here. So are the variables a service can start without: give the owner their names.
 
 ## What the platform promises
 
 - A service gets 512 MiB of memory and one copy unless the owner changes it. A process that takes more is killed. Images are `linux/amd64`.
 - Services of a product reach each other at `http://<service>:<port>`. Other products cannot reach them, and stage and prod cannot reach each other. There is no address on the internet until the owner opens one. A service can call the internet, but not private networks.
+- An address leads to one service. If several have to share it, add a proxy of your own as one more service and ask for the address there.
+- The address of the visitor is in the header `CF-Connecting-IP`. `X-Forwarded-For` names only proxies: a limit that counts by it takes all visitors for one.
 - The old version works until the new one answers on `health`. With `storage` or `single` it stops first, so there is a pause. If the new one does not start, the pause can be longer than `startTimeout`: the platform has to notice that, and the old one has to start again.
 - Services are not updated at the same moment: an old `api` can work with a new `web` for a while.
 - A new version that does not start is replaced by the one before, if there is one. **The database does not go back:** the version before has to work with the new schema. Add first, remove in a later release.
 - `preDeploy` can run more than once for the same commit, also when nobody asked: for example, the server restarted in the middle of a release. Write it so that it can be cut off at any point and run again. Tools that keep a list of finished migrations do this if each migration is one transaction.
 - The owner can close an address with a password. The header `Authorization` then belongs to that password: a request with a token of your own in it gets 401, and your service never sees the header. For a sign-in of your own, use a cookie or another header. On a path that stands open, for example of a webhook, the header reaches your service as it was sent. A browser may send the password of the site there too, so never log it.
+- A request that gets no byte of an answer for 2 minutes ends with an error. Stream a long answer and send something every 30 seconds, or do the work in the background.
 - WebSocket needs no setting. Send a ping every 30 seconds, because a silent connection can be closed on the way, and connect again when it closes: every release closes the connections of the old version.
 - An app can start before its database: wait, or exit and be started again.
 - A worker has no `health`. It counts as running after 30 seconds without a crash. If it crashes later, the release stays.
+- Logs are in the platform, for people the owner gave access to the product. There is no shell in a running container.
+- A product that already runs somewhere else can bring its data. Mark the keys that have to stay the same as `required`, not `generate`, and ask the owner to move the files and the database.
 
 ## What the check says
 
