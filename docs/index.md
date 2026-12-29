@@ -64,6 +64,7 @@ The first line gives hints in the editor, from https://deploy.coolthings.fyi/v1.
 | `port` | The port the service listens on, also given to it as PORT. Other services reach it at http://<service>:<port>. Leave it out for a worker. |
 | `health` | Path that answers 200 by itself, without a redirect, when the service is ready, or an object. Required together with build and port. |
 | `routes` | Paths of the address of this service that other services answer, by service: {api: [/mcp, /files/*]}. A path is exact, and /files/* is /files and everything below it. The rest stays here. The address itself is set in the platform. |
+| `signIn` | Only for a service with a sign-in of its own: the paths where auth.coolthings.fyi sends people back, such as [/auth/callback]. The platform registers its address in auth and gives it PUBLIC_URL, OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET. |
 | `startTimeout` | Seconds to wait for health, from 10 to 180. 120 if omitted. |
 | `stopTimeout` | Seconds between SIGTERM and the end of the process. 30 if omitted. |
 | `single` | Never two copies at once: an update stops the old one first. For a Telegram bot, for example. |
@@ -108,13 +109,53 @@ Domains, values of variables, memory and the number of copies are set in the pla
 - Services are not updated at the same moment: an old `api` can work with a new `web` for a while.
 - A new version that does not start is replaced by the one before, if there is one. **The database does not go back:** the version before has to work with the new schema. Add first, remove in a later release.
 - `preDeploy` can run more than once for the same commit, also when nobody asked: for example, the server restarted in the middle of a release. Write it so that it can be cut off at any point and run again. Tools that keep a list of finished migrations do this if each migration is one transaction.
-- The owner can close an address with a password. The header `Authorization` then belongs to that password: a request with a token of your own in it gets 401, and your service never sees the header. For a sign-in of your own, use a cookie or another header.
 - A request that gets no byte of an answer for 2 minutes ends with an error. Stream a long answer and send something every 30 seconds, or do the work in the background.
 - WebSocket needs no setting. Send a ping every 30 seconds, because a silent connection can be closed on the way, and connect again when it closes: every release closes the connections of the old version.
 - An app can start before its database: wait, or exit and be started again.
 - A worker has no `health`. It counts as running after 30 seconds without a crash. If it crashes later, the release stays.
 - The log of a service is what it writes to stdout and stderr. It is in the platform, for people the owner gave access to the product. A log in a file is seen by nobody: there is no shell in a running container.
 - A product that already runs somewhere else can bring its data. Mark the keys that have to stay the same as `required`, not `generate`, and ask the owner to move the files and the database.
+
+## Sign-in
+
+People sign in at `auth.coolthings.fyi`. Whom an address lets in, the owner decides in the platform. Do not write a sign-in with passwords of your own.
+
+### The product has no sign-in of its own
+
+Write nothing about it, neither in the code nor in `deploy.yaml`. The owner closes the address, and then only the team gets in.
+
+- Who came is in the headers `X-Auth-Request-User`, a number that never changes for this person, and `X-Auth-Request-Email`. The platform sets them and removes the ones that a visitor sends. On an open address they are missing: nobody has signed in.
+- Paths under `/oauth2` belong to the platform there. `/oauth2/userinfo` tells your page who has signed in, and a link to `/oauth2/sign_out?rd=/` signs them out.
+- The whole address is closed, the paths in `routes` too. A webhook needs a service of its own with an address that the owner leaves open, and that service checks who calls.
+- Without a sign-in a page leads to `auth` with 302, and a request with `Accept: application/json` gets 401. Send that header with every `fetch` and reload the page on 401: the person signs in and comes back. If a WebSocket does not open, ask with such a `fetch` first, because a release closes connections too.
+- Calls between the services of the product go past the sign-in and have no such headers. Pass on who it is about yourself.
+
+### The product signs people in by itself
+
+Only when people outside the team come in, or when the product gives access to programs, such as an MCP server. List the exact paths where `auth` sends people back:
+
+```yaml
+services:
+  web:
+    build: .
+    port: 3000
+    health: /health
+    signIn: [/auth/callback]
+```
+
+- The service gets `PUBLIC_URL`, which is `https://<address>` without a slash at the end, `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`. The address where people come back is `PUBLIC_URL` and one of the paths. When the owner changes the address, the platform starts the service again with the new values.
+- It is a usual OpenID Connect client. The settings are at `<OIDC_ISSUER>/.well-known/openid-configuration`: authorization code with PKCE S256, the secret as HTTP Basic, scopes `openid email profile`, and `offline_access` for a refresh token.
+- Know a person by `sub`, not by email. It is the number from `X-Auth-Request-User`, the same on stage and in prod.
+- **Nobody else checks who comes.** Every service at this address has to check the sign-in itself, also the ones in `routes`. With `signIn` and paths of its own such a service gets the same client. Without it, it gets no variables and checks a session that the other service has signed, with a key they share through `from`.
+- `auth` turns away whoever the owner does not let in. How long a session lasts after that is up to the product: keep it short, or ask `auth` again with the refresh token.
+- Cloudflare stands in front and keeps copies of files such as PDF, CSV and images. Send `Cache-Control: private` with everything that not everyone may see.
+- To sign out, send people to `end_session_endpoint` with `client_id` and with `post_logout_redirect_uri` set to `PUBLIC_URL` and `/`.
+- `auth` does not know localhost. Locally, set `OIDC_ISSUER` to a test server, and try the real sign-in on stage.
+- A program without a browser cannot sign in at `auth`. The product gives it a token of its own, which a person makes after signing in.
+
+The first release waits until the owner has chosen the address and who can sign in. Unless he says otherwise, that is only the team. If the product is for other people, tell him to let in anyone with an account.
+
+No release opens an address that is closed. If you add `signIn` there later, the owner opens it when he has seen that it works. If you remove the last one, the release waits for his yes, and the platform closes the address for everyone but the team.
 
 ## What the check says
 

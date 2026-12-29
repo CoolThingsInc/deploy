@@ -158,6 +158,17 @@
               }
             }
           },
+          "signIn": {
+            "description": "Only for a service with a sign-in of its own: the paths where auth.coolthings.fyi sends people back, such as [/auth/callback]. The platform registers its address in auth and gives it PUBLIC_URL, OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET.",
+            "minItems": 1,
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^(\\/(?!\\.\\.?(\\/|$))[A-Za-z0-9._~-]+)+$"
+            }
+          },
           "startTimeout": {
             "description": "Seconds to wait for health, from 10 to 180. 120 if omitted.",
             "type": "integer",
