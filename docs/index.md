@@ -117,13 +117,13 @@ Domains, values of variables, memory and the number of copies are set in the pla
 | Building, Starting | Wait |
 | Runs on stage | Try it there, then ask the owner to promote this commit |
 | Runs in prod | Done |
-| Waits for the owner | Show the owner the text of the check |
+| Needs owner input | Send the check to an owner |
 | deploy.yaml is not valid | Fix the marked lines |
 | No build, The build failed | Open the run in Actions. `[skip ci]` in the message of a commit stops the build too |
-| It did not start | The check names the service, the reason and the version that works now, if there is one |
-| Nobody knows how it ended | Ask the owner to look at it in the platform. Do not push again only for this |
-| Not released | It does not come out by itself. The check says why, for example a pause. Ask the owner |
-| Another commit instead | The check names it. Look at that one: it can still fail |
+| Release failed | Check the failing service, the cause and which version is live |
+| Not confirmed | Ask an owner to verify the live version before pushing again |
+| Not released | Automatic release blocked. Check the reason with an owner |
+| Superseded | Check the replacement commit. It may still fail |
 | No check after 2 minutes | If a newer commit came right after this one, look at that one. Otherwise the platform has no access to the repository or is down: ask the owner |
 
 ```sh
