@@ -1,0 +1,12 @@
+{
+  "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
+  "skills": [
+    {
+      "name": "coolthings-deploy",
+      "description": "Release a product on the CoolThings platform with ct. Use after a push to main, when a release failed, to read the logs of a running service, before a change of deploy.yaml or of the deploy workflow, and when the owner asks to release to prod or to roll back.",
+      "type": "skill-md",
+      "url": "/skill/SKILL.md",
+      "digest": "sha256:28dbf226d62eafc1e072442d103ffb4a2db292911d40ac2a551710508dfe456c"
+    }
+  ]
+}

@@ -4,6 +4,17 @@ Push to `main`. The images are built, tested and then run on stage by themselves
 
 A product needs two files. The owner of the platform gives it access to the repository once.
 
+## For agents
+
+Do this once and commit it, so that every agent after you knows how to release this product:
+
+1. `npx skills add https://deploy.coolthings.fyi -y` puts [the skill](https://deploy.coolthings.fyi/skill/SKILL.md) into the repository.
+2. Add this to `AGENTS.md`:
+
+```md
+A push to `main` releases. After every push use the skill coolthings-deploy: run `ct wait` and fix what it reports.
+```
+
 ## 1. `.github/workflows/deploy.yml`
 
 ```yaml
@@ -159,24 +170,9 @@ The first release waits until the owner has chosen the address and who can sign 
 
 No release opens an address that is closed. If you add `signIn` there later, the owner opens it when he has seen that it works. If you remove the last one, the release waits for his yes, and the platform closes the address for everyone but the team.
 
-## `ct`
-
-```sh
-mise settings set github.credential_command "gh auth token"  # once: the repository is private
-mise use -g 'github:CoolThingsInc/ct[minimum_release_age=0s]'  # 0s: without the day mise waits before it takes a new release
-ct login  # a person allows it in the browser, for 30 days
-```
-
-| Command | What it does |
-| --- | --- |
-| `ct check` | Says what is wrong in `deploy.yaml`, before the push |
-| `ct wait` | After the push, waits until the commit runs. If the release failed, it says why and shows the last lines of what did not start |
-| `ct logs <service> --env stage` | The last lines a service wrote |
-| `ct promote <commit>` | Releases the commit to prod. Only when the owner has told you to |
-
-`ct wait` ends with 0 when the commit runs, 1 when it failed, 3 when it waits for the owner and 4 when 15 minutes were not enough.
-
 ## What the check says
+
+`ct wait` says the same in the terminal, with the log of what did not start: [how to release](https://deploy.coolthings.fyi/skill/SKILL.md).
 
 | It says | What to do |
 | --- | --- |

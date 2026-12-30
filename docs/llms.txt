@@ -1,0 +1,9 @@
+# Deploying a product at CoolThings
+
+> A product has two files in its repository, and a push to main releases it. The program ct says how that went and shows the log of what did not start.
+
+## Pages
+
+- [Rules](https://deploy.coolthings.fyi/index.md): what goes into deploy.yaml, what a service can count on, sign-in, and what the check on a commit means
+- [Skill](https://deploy.coolthings.fyi/skill/SKILL.md): how an agent releases with ct, step by step. `npx skills add https://deploy.coolthings.fyi` installs it
+- [Schema](https://deploy.coolthings.fyi/v1.json): the JSON Schema of deploy.yaml

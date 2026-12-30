@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Deploying a product · CoolThings</title>
+<link rel="alternate" type="text/markdown" href="/index.md">
+<link rel="describedby" type="text/markdown" href="/llms.txt">
+<style>
+:root { color-scheme:light dark; --ink:light-dark(#1b1b1f,#ececf1); --muted:light-dark(#5c5c66,#a3a3ad); --line:light-dark(#e4e4ea,#303038); --wash:light-dark(#f5f6fa,#1e1e24); --link:light-dark(#4338ca,#a5b4fc); }
+body { max-width:50rem; margin:0 auto; padding:2rem 1.25rem 6rem; font:1rem/1.6 system-ui,sans-serif; color:var(--ink); background:light-dark(#fff,#131316); overflow-wrap:break-word; }
+nav { display:flex; gap:1.25rem; margin-bottom:3rem; font-size:.9375rem; }
+nav a { color:var(--muted); text-decoration:none; }
+nav a:is(:hover,[aria-current]) { color:var(--ink); }
+h1,h2,h3 { line-height:1.25; letter-spacing:-.015em; }
+h1 { margin:0 0 1rem; font-size:2rem; }
+h2 { margin:3rem 0 .75rem; font-size:1.375rem; }
+h3 { margin:2rem 0 .5rem; font-size:1.0625rem; }
+a { color:var(--link); }
+li { margin-block:.375rem; }
+code { font:.875em ui-monospace,Menlo,Consolas,monospace; }
+:not(pre) > code { padding:.125em .35em; border-radius:.3em; background:var(--wash); }
+pre { padding:1rem 1.125rem; border-radius:.625rem; background:var(--wash); line-height:1.5; white-space:pre-wrap; }
+table { display:block; overflow-x:auto; border-collapse:collapse; }
+th,td { padding:.5rem 1.25rem .5rem 0; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
+th { color:var(--muted); font-size:.875rem; font-weight:500; }
+td:first-child code { white-space:nowrap; }
+</style>
+<nav><a href="/" aria-current="page">Rules</a><a href="/skill/">Skill</a></nav>
+<h1 id="deploying-a-product">Deploying a product</h1>
+<p>Push to <code>main</code>. The images are built, tested and then run on stage by themselves. In prod the same images run after the owner confirms this commit. The owner can also connect a product without stage, for example a bot that has only one token: then every build waits for the owner. The check <strong>CoolThings</strong> on the commit says how it ended and what to do.</p>
+<p>A product needs two files. The owner of the platform gives it access to the repository once.</p>
+<h2 id="for-agents">For agents</h2>
+<p>Do this once and commit it, so that every agent after you knows how to release this product:</p>
+<ol>
+<li><code>npx skills add https://deploy.coolthings.fyi -y</code> puts <a href="/skill/">the skill</a> into the repository.</li>
+<li>Add this to <code>AGENTS.md</code>:</li>
+</ol>
+<pre><code class="language-md">A push to `main` releases. After every push use the skill coolthings-deploy: run `ct wait` and fix what it reports.
+</code></pre>
+<h2 id="1-githubworkflowsdeployyml">1. <code>.github/workflows/deploy.yml</code></h2>
+<pre><code class="language-yaml">name: Deploy
+on: {push: {branches: [main]}, pull_request: {}}
+permissions: {contents: read, packages: write}
+jobs:
+  deploy:
+    uses: CoolThingsInc/deploy/.github/workflows/build.yml@v1.0.0
+    with: {test: mise run test}
+</code></pre>
+<p><code>test</code> is a shell command that runs once in the root of the repository, after the images are built. Put your own there. Without <code>with</code> nothing is tested. <code>TEST_IMAGES</code> holds the local images as JSON, by service. If all services share one image, it is also in <code>TEST_IMAGE</code>. The images that pass are the ones that run. A pull request is built and tested, and nothing is published.</p>
+<h2 id="2-deployyaml">2. <code>deploy.yaml</code></h2>
+<p>A web app needs only <code>build</code>, <code>port</code> and <code>health</code>. With a database, migrations and a worker:</p>
+<pre><code class="language-yaml"># yaml-language-server: $schema=https://deploy.coolthings.fyi/v1.json
+preDeploy:
+  service: api
+  command: [bun, run, migrate]
+services:
+  api:
+    build: .
+    port: 3000
+    health: /health
+    database: postgres
+    env:
+      STRIPE_KEY: {required: true}
+      SESSION_SECRET: {generate: true}
+  worker:
+    build: .
+    command: [bun, run, worker]
+    database: postgres
+    env:
+      SESSION_SECRET: {from: api}
+</code></pre>
+<p>The first line gives hints in the editor, from <a href="https://deploy.coolthings.fyi/v1.json">https://deploy.coolthings.fyi/v1.json</a>. It does not see everything, such as a service that nobody declared. The check on the commit does.</p>
+<h3 id="the-file">The file</h3>
+<table>
+<thead>
+<tr><th>Field</th><th>Rule</th></tr>
+</thead>
+<tbody>
+<tr><td><code>version</code></td><td>1 if omitted.</td></tr>
+<tr><td><code>preDeploy</code></td><td>Runs before a new version starts, for example migrations: on every push, promote and retry, never on a rollback. The same commit can run it more than once, so a second run must do no harm. The old version works meanwhile. If it fails, the old version stays. Ten minutes at most.</td></tr>
+<tr><td><code>services</code></td><td>Everything the product runs, by name. A new name means a new service with an empty folder.</td></tr>
+</tbody>
+</table>
+<h3 id="a-service">A service</h3>
+<table>
+<thead>
+<tr><th>Field</th><th>Rule</th></tr>
+</thead>
+<tbody>
+<tr><td><code>build</code></td><td>Folder with the Dockerfile, or an object. Services with the same build run the same image.</td></tr>
+<tr><td><code>image</code></td><td>A ready image instead of build, pinned with its digest.</td></tr>
+<tr><td><code>command</code></td><td>Replaces CMD of the image and keeps its ENTRYPOINT. One word per item, no shell.</td></tr>
+<tr><td><code>port</code></td><td>The port the service listens on, also given to it as PORT. Other services reach it at http://<service>:<port>. Leave it out for a worker.</td></tr>
+<tr><td><code>health</code></td><td>Path that answers 200 by itself, without a redirect, when the service is ready, or an object. Required together with build and port.</td></tr>
+<tr><td><code>routes</code></td><td>Paths of the address of this service that other services answer, by service: {api: [/mcp, /files/<em>]}. A path is exact, and /files/</em> is /files and everything below it. The rest stays here. The address itself is set in the platform.</td></tr>
+<tr><td><code>signIn</code></td><td>Only for a service with a sign-in of its own: the paths where auth.coolthings.fyi sends people back, such as [/auth/callback]. The platform registers its address in auth and gives it PUBLIC_URL, OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET.</td></tr>
+<tr><td><code>startTimeout</code></td><td>Seconds to wait for health, from 10 to 180. 120 if omitted.</td></tr>
+<tr><td><code>stopTimeout</code></td><td>Seconds between SIGTERM and the end of the process. 30 if omitted.</td></tr>
+<tr><td><code>single</code></td><td>Never two copies at once: an update stops the old one first. For a Telegram bot, for example.</td></tr>
+<tr><td><code>schedule</code></td><td>Runs the service at these times in UTC instead of all the time. It has to end within an hour. A run is skipped while the last one goes on. Off on stage until the owner turns it on.</td></tr>
+<tr><td><code>database</code></td><td>Gives the service a database, with its address in DATABASE_URL. Services of a product share one. It is copied every hour. Removing the line leaves the database and its data alone.</td></tr>
+<tr><td><code>storage</code></td><td>Folder that survives restarts and updates. Any user of the container can write to it. It is copied every hour, SQLite files too. Everything else in the container is lost. The service then runs as one copy.</td></tr>
+<tr><td><code>env</code></td><td>Where the variables come from that the service cannot start without. Never values.</td></tr>
+</tbody>
+</table>
+<h3 id="build-as-an-object"><code>build</code> as an object</h3>
+<table>
+<thead>
+<tr><th>Field</th><th>Rule</th></tr>
+</thead>
+<tbody>
+<tr><td><code>context</code></td><td>Folder with everything the Dockerfile copies. The root of the repository if omitted.</td></tr>
+<tr><td><code>dockerfile</code></td><td>Path of the Dockerfile inside context. Dockerfile if omitted.</td></tr>
+<tr><td><code>target</code></td><td>Stage of the Dockerfile to build.</td></tr>
+<tr><td><code>args</code></td><td>Build arguments. Never secrets: they stay in the image. Stage and prod run the same image, so they get the same values.</td></tr>
+</tbody>
+</table>
+<h3 id="health-as-an-object"><code>health</code> as an object</h3>
+<table>
+<thead>
+<tr><th>Field</th><th>Rule</th></tr>
+</thead>
+<tbody>
+<tr><td><code>path</code></td><td>Answers 200 by itself, without a redirect, when the service is ready.</td></tr>
+<tr><td><code>port</code></td><td>The port that answers, if it is not the port of the service. It gets no address, and other products and the internet cannot reach it.</td></tr>
+</tbody>
+</table>
+<h3 id="env"><code>env</code></h3>
+<table>
+<thead>
+<tr><th>Source</th><th>What it means</th></tr>
+</thead>
+<tbody>
+<tr><td><code>{required: true}</code></td><td>The owner enters it in the platform, and the release waits for it.</td></tr>
+<tr><td><code>{generate: true}</code></td><td>The platform makes it up once for each environment: 32 random bytes as base64url. Releases and rollbacks never change it.</td></tr>
+<tr><td><code>{from: &lt;service&gt;}</code></td><td>The value the variable of the same name has in this service, where it is required or generated.</td></tr>
+</tbody>
+</table>
+<p>Domains, values of variables, memory, the number of copies and the upload limit are set in the platform, not here. So are the variables a service can start without: give the owner their names.</p>
+<h2 id="what-the-platform-promises">What the platform promises</h2>
+<ul>
+<li>A service gets 512 MiB of memory and one copy unless the owner changes it. A process that takes more is killed. Images are <code>linux/amd64</code>.</li>
+<li>Services of a product reach each other at <code>http://&lt;service&gt;:&lt;port&gt;</code>. Other products cannot reach them, and stage and prod cannot reach each other. There is no address on the internet until the owner opens one. A service can call the internet, but not private networks.</li>
+<li>An address belongs to one service. If another one answers some of its paths, such as an API next to a site, list them in <code>routes</code> of the service with the address.</li>
+<li>The address of the visitor is in the header <code>CF-Connecting-IP</code>. <code>X-Forwarded-For</code> names only proxies: a limit that counts by it takes all visitors for one.</li>
+<li>A request can carry up to 10 MB. The owner can change that for each service, up to 100 MB: tell him what yours needs. A larger one gets 413 and does not reach the service. Send bigger files in parts. The service gets a request once all of it has arrived, so it cannot follow an upload.</li>
+<li>One address can have 200 requests open at a time, streams and WebSockets included. An office, or a server that calls you, is one address. The next request gets 429. Do not hold more than a few connections open from one page.</li>
+<li>The old version works until the new one answers on <code>health</code>. With <code>storage</code> or <code>single</code> it stops first, so there is a pause. If the new one does not start, the pause can be longer than <code>startTimeout</code>: the platform has to notice that, and the old one has to start again.</li>
+<li>Services are not updated at the same moment: an old <code>api</code> can work with a new <code>web</code> for a while.</li>
+<li>A new version that does not start is replaced by the one before, if there is one. <strong>The database does not go back:</strong> the version before has to work with the new schema. Add first, remove in a later release.</li>
+<li><code>preDeploy</code> can run more than once for the same commit, also when nobody asked: for example, the server restarted in the middle of a release. Write it so that it can be cut off at any point and run again. Tools that keep a list of finished migrations do this if each migration is one transaction.</li>
+<li>A request that gets no byte of an answer for 2 minutes ends with an error. Stream a long answer and send something every 30 seconds, or do the work in the background.</li>
+<li>WebSocket needs no setting. Send a ping every 30 seconds, because a silent connection can be closed on the way, and connect again when it closes: every release closes the connections of the old version.</li>
+<li>An app can start before its database: wait, or exit and be started again.</li>
+<li>A worker has no <code>health</code>. It counts as running after 30 seconds without a crash. If it crashes later, the release stays.</li>
+<li>The log of a service is what it writes to stdout and stderr. It is in the platform, for people the owner gave access to the product. A log in a file is seen by nobody: there is no shell in a running container.</li>
+<li>A product that already runs somewhere else can bring its data. Mark the keys that have to stay the same as <code>required</code>, not <code>generate</code>, and ask the owner to move the files and the database.</li>
+</ul>
+<h2 id="sign-in">Sign-in</h2>
+<p>People sign in at <code>auth.coolthings.fyi</code>. Whom an address lets in, the owner decides in the platform. Do not write a sign-in with passwords of your own.</p>
+<h3 id="the-product-has-no-sign-in-of-its-own">The product has no sign-in of its own</h3>
+<p>Write nothing about it, neither in the code nor in <code>deploy.yaml</code>. The owner closes the address, and then only the team gets in.</p>
+<ul>
+<li>Who came is in the headers <code>X-Auth-Request-User</code>, a number that never changes for this person, and <code>X-Auth-Request-Email</code>. The platform sets them and removes the ones that a visitor sends. On an open address they are missing: nobody has signed in.</li>
+<li>Paths under <code>/oauth2</code> belong to the platform there. <code>/oauth2/userinfo</code> tells your page who has signed in, and a link to <code>/oauth2/sign_out?rd=/</code> signs them out.</li>
+<li>The whole address is closed, the paths in <code>routes</code> too. A webhook needs a service of its own with an address that the owner leaves open, and that service checks who calls.</li>
+<li>Without a sign-in a page leads to <code>auth</code> with 302, and a request with <code>Accept: application/json</code> gets 401. Send that header with every <code>fetch</code> and reload the page on 401: the person signs in and comes back. If a WebSocket does not open, ask with such a <code>fetch</code> first, because a release closes connections too.</li>
+<li>Calls between the services of the product go past the sign-in and have no such headers. Pass on who it is about yourself.</li>
+</ul>
+<h3 id="the-product-signs-people-in-by-itself">The product signs people in by itself</h3>
+<p>Only when people outside the team come in, or when the product gives access to programs, such as an MCP server. List the exact paths where <code>auth</code> sends people back:</p>
+<pre><code class="language-yaml">services:
+  web:
+    build: .
+    port: 3000
+    health: /health
+    signIn: [/auth/callback]
+</code></pre>
+<ul>
+<li>The service gets <code>PUBLIC_URL</code>, which is <code>https://&lt;address&gt;</code> without a slash at the end, <code>OIDC_ISSUER</code>, <code>OIDC_CLIENT_ID</code> and <code>OIDC_CLIENT_SECRET</code>. The address where people come back is <code>PUBLIC_URL</code> and one of the paths. When the owner changes the address, the platform starts the service again with the new values.</li>
+<li>It is a usual OpenID Connect client. The settings are at <code>&lt;OIDC_ISSUER&gt;/.well-known/openid-configuration</code>: authorization code with PKCE S256, the secret as HTTP Basic, scopes <code>openid email profile</code>, and <code>offline_access</code> for a refresh token.</li>
+<li>Know a person by <code>sub</code>, not by email. It is the number from <code>X-Auth-Request-User</code>, the same on stage and in prod.</li>
+<li><strong>Nobody else checks who comes.</strong> Every service at this address has to check the sign-in itself, also the ones in <code>routes</code>. With <code>signIn</code> and paths of its own such a service gets the same client. Without it, it gets no variables and checks a session that the other service has signed, with a key they share through <code>from</code>.</li>
+<li><code>auth</code> turns away whoever the owner does not let in. How long a session lasts after that is up to the product: keep it short, or ask <code>auth</code> again with the refresh token.</li>
+<li>Cloudflare stands in front and keeps copies of files such as PDF, CSV and images. Send <code>Cache-Control: private</code> with everything that not everyone may see.</li>
+<li>To sign out, send people to <code>end_session_endpoint</code> with <code>client_id</code> and with <code>post_logout_redirect_uri</code> set to <code>PUBLIC_URL</code> and <code>/</code>.</li>
+<li><code>auth</code> does not know localhost. Locally, set <code>OIDC_ISSUER</code> to a test server, and try the real sign-in on stage.</li>
+<li>A program without a browser cannot sign in at <code>auth</code>. The product gives it a token of its own, which a person makes after signing in.</li>
+</ul>
+<p>The first release waits until the owner has chosen the address and who can sign in. Unless he says otherwise, that is only the team. If the product is for other people, tell him to let in anyone with an account.</p>
+<p>No release opens an address that is closed. If you add <code>signIn</code> there later, the owner opens it when he has seen that it works. If you remove the last one, the release waits for his yes, and the platform closes the address for everyone but the team.</p>
+<h2 id="what-the-check-says">What the check says</h2>
+<p><code>ct wait</code> says the same in the terminal, with the log of what did not start: <a href="/skill/">how to release</a>.</p>
+<table>
+<thead>
+<tr><th>It says</th><th>What to do</th></tr>
+</thead>
+<tbody>
+<tr><td>Building, Starting</td><td>Wait</td></tr>
+<tr><td>Runs on stage</td><td>Try it there, then ask the owner to promote this commit</td></tr>
+<tr><td>Runs in prod</td><td>Done</td></tr>
+<tr><td>Needs owner input</td><td>Send the check to an owner</td></tr>
+<tr><td>deploy.yaml is not valid</td><td>Fix the marked lines</td></tr>
+<tr><td>No build, The build failed</td><td>Open the run in Actions. <code>[skip ci]</code> in the message of a commit stops the build too</td></tr>
+<tr><td>Release failed</td><td>Check the failing service, the cause and which version is live</td></tr>
+<tr><td>Not confirmed</td><td>Ask an owner to verify the live version before pushing again</td></tr>
+<tr><td>Not released</td><td>Automatic release blocked. Check the reason with an owner</td></tr>
+<tr><td>Superseded</td><td>Check the replacement commit. It may still fail</td></tr>
+<tr><td>No check after 2 minutes</td><td>If a newer commit came right after this one, look at that one. Otherwise the platform has no access to the repository or is down: ask the owner</td></tr>
+</tbody>
+</table>
+<pre><code class="language-sh">gh api &quot;repos/{owner}/{repo}/commits/$(git rev-parse HEAD)/check-runs?check_name=CoolThings&amp;app_id=6405026&amp;filter=all&quot; --jq '.check_runs[0] | [.status, .conclusion, .external_id, .output.title] | @tsv'
+</code></pre>

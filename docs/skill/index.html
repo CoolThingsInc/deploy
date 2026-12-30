@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Releasing a product · CoolThings</title>
+<link rel="alternate" type="text/markdown" href="/skill/SKILL.md">
+<link rel="describedby" type="text/markdown" href="/llms.txt">
+<style>
+:root { color-scheme:light dark; --ink:light-dark(#1b1b1f,#ececf1); --muted:light-dark(#5c5c66,#a3a3ad); --line:light-dark(#e4e4ea,#303038); --wash:light-dark(#f5f6fa,#1e1e24); --link:light-dark(#4338ca,#a5b4fc); }
+body { max-width:50rem; margin:0 auto; padding:2rem 1.25rem 6rem; font:1rem/1.6 system-ui,sans-serif; color:var(--ink); background:light-dark(#fff,#131316); overflow-wrap:break-word; }
+nav { display:flex; gap:1.25rem; margin-bottom:3rem; font-size:.9375rem; }
+nav a { color:var(--muted); text-decoration:none; }
+nav a:is(:hover,[aria-current]) { color:var(--ink); }
+h1,h2,h3 { line-height:1.25; letter-spacing:-.015em; }
+h1 { margin:0 0 1rem; font-size:2rem; }
+h2 { margin:3rem 0 .75rem; font-size:1.375rem; }
+h3 { margin:2rem 0 .5rem; font-size:1.0625rem; }
+a { color:var(--link); }
+li { margin-block:.375rem; }
+code { font:.875em ui-monospace,Menlo,Consolas,monospace; }
+:not(pre) > code { padding:.125em .35em; border-radius:.3em; background:var(--wash); }
+pre { padding:1rem 1.125rem; border-radius:.625rem; background:var(--wash); line-height:1.5; white-space:pre-wrap; }
+table { display:block; overflow-x:auto; border-collapse:collapse; }
+th,td { padding:.5rem 1.25rem .5rem 0; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
+th { color:var(--muted); font-size:.875rem; font-weight:500; }
+td:first-child code { white-space:nowrap; }
+</style>
+<nav><a href="/">Rules</a><a href="/skill/" aria-current="page">Skill</a></nav>
+<h1 id="releasing-a-coolthings-product">Releasing a CoolThings product</h1>
+<p><code>npx skills add https://deploy.coolthings.fyi</code> installs it. Agents read <a href="/skill/SKILL.md">SKILL.md</a>.</p>
+<p><code>ct</code> says what the platform did with a commit. What goes into <code>deploy.yaml</code>, and what a service can count on, is in <a href="/">the rules</a>. Read them before you change either.</p>
+<h2 id="after-every-change">After every change</h2>
+<ol>
+<li>If you changed <code>deploy.yaml</code>, run <code>ct check</code>.</li>
+<li>Push to <code>main</code>.</li>
+<li>Run <code>ct wait</code>. It ends when the platform is done with the commit:</li>
+</ol>
+<table>
+<thead>
+<tr><th>Exit code</th><th>What it means</th><th>What to do</th></tr>
+</thead>
+<tbody>
+<tr><td>0</td><td>The commit runs</td><td>Try it there and tell the owner</td></tr>
+<tr><td>1</td><td>It failed</td><td>Read the reason and the last lines under it, fix the cause and push again</td></tr>
+<tr><td>3</td><td>It waits for the owner</td><td>Tell him what it says, word for word</td></tr>
+<tr><td>4</td><td>15 minutes were not enough</td><td>Run it again</td></tr>
+</tbody>
+</table>
+<p><code>ct logs &lt;service&gt; --env stage</code> shows more of what a service wrote. <code>ct status</code> shows what runs where.</p>
+<h2 id="only-when-the-owner-says-so">Only when the owner says so</h2>
+<ul>
+<li><code>ct promote &lt;commit&gt; --yes</code> releases the commit to prod.</li>
+<li><code>ct rollback &lt;commit&gt; --env prod --yes</code> goes back to an earlier release. The database does not go back.</li>
+<li><code>ct env set NAME --service &lt;service&gt; --env prod --yes &lt; file</code> changes a variable, and what uses it restarts. Never print a value and never commit it.</li>
+</ul>
+<h2 id="if-there-is-no-ct">If there is no <code>ct</code></h2>
+<pre><code class="language-sh">mise settings set github.credential_command &quot;gh auth token&quot;  # once: the repository is private
+mise use -g 'github:CoolThingsInc/ct[minimum_release_age=0s]'  # 0s: without the day mise waits before it takes a new release
+</code></pre>
+<p><code>ct login</code> needs a person. Ask the owner to run it and to allow it in the browser: it lasts 30 days. <code>ct</code> works only inside the VPN.</p>
+<p><code>ct --help</code> has the rest. With <code>--json</code> every command answers with one object.</p>
