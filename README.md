@@ -22,7 +22,7 @@ A bad version stays. Release the next one.
 
 ## The page of rules
 
-`docs/` is https://deploy.coolthings.fyi with the page and the schema of `deploy.yaml`. Both are generated, do not edit them by hand. **Settings → Pages** publishes `docs` of `main`.
+`docs/` is https://deploy.coolthings.fyi: the rules, the skill for agents, `llms.txt` and the schema of `deploy.yaml`. All of it is generated, do not edit it by hand. **Settings → Pages** publishes `docs` of `main` as it is: `.nojekyll` keeps Jekyll away from it.
 
 ## Check a change
 
