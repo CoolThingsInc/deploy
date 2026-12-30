@@ -97,7 +97,7 @@ The first line gives hints in the editor, from https://deploy.coolthings.fyi/v1.
 | `{generate: true}` | The platform makes it up once for each environment: 32 random bytes as base64url. Releases and rollbacks never change it. |
 | `{from: <service>}` | The value the variable of the same name has in this service, where it is required or generated. |
 
-Domains, values of variables, memory and the number of copies are set in the platform, not here. So are the variables a service can start without: give the owner their names.
+Domains, values of variables, memory, the number of copies and the upload limit are set in the platform, not here. So are the variables a service can start without: give the owner their names.
 
 ## What the platform promises
 
@@ -105,6 +105,8 @@ Domains, values of variables, memory and the number of copies are set in the pla
 - Services of a product reach each other at `http://<service>:<port>`. Other products cannot reach them, and stage and prod cannot reach each other. There is no address on the internet until the owner opens one. A service can call the internet, but not private networks.
 - An address belongs to one service. If another one answers some of its paths, such as an API next to a site, list them in `routes` of the service with the address.
 - The address of the visitor is in the header `CF-Connecting-IP`. `X-Forwarded-For` names only proxies: a limit that counts by it takes all visitors for one.
+- A request can carry up to 10 MB. The owner can change that for each service, up to 100 MB: tell him what yours needs. A larger one gets 413 and does not reach the service. Send bigger files in parts. The service gets a request once all of it has arrived, so it cannot follow an upload.
+- One visitor can have 200 requests open at a time, streams and WebSockets included. The next one gets 429. Do not hold more than a few connections open from one page.
 - The old version works until the new one answers on `health`. With `storage` or `single` it stops first, so there is a pause. If the new one does not start, the pause can be longer than `startTimeout`: the platform has to notice that, and the old one has to start again.
 - Services are not updated at the same moment: an old `api` can work with a new `web` for a while.
 - A new version that does not start is replaced by the one before, if there is one. **The database does not go back:** the version before has to work with the new schema. Add first, remove in a later release.
