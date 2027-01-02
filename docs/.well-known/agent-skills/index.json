@@ -6,7 +6,7 @@
       "description": "Release a product on the CoolThings platform with ct. Use after a push to main, when a release failed, to read the logs of a running service, before a change of deploy.yaml or of the deploy workflow, and when the owner asks to release to prod or to roll back.",
       "type": "skill-md",
       "url": "/skill/SKILL.md",
-      "digest": "sha256:28dbf226d62eafc1e072442d103ffb4a2db292911d40ac2a551710508dfe456c"
+      "digest": "sha256:3c93fe9e58b22b4c928be0282479de893e2cae45b1a1aedd0d9396902f377b01"
     }
   ]
 }

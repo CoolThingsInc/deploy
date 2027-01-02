@@ -54,8 +54,7 @@ td:first-child code { white-space:nowrap; }
 <li><code>ct env set NAME --service &lt;service&gt; --env prod --yes &lt; file</code> changes a variable, and what uses it restarts. Never print a value and never commit it.</li>
 </ul>
 <h2 id="if-there-is-no-ct">If there is no <code>ct</code></h2>
-<pre><code class="language-sh">mise settings set github.credential_command &quot;gh auth token&quot;  # once: the repository is private
-mise use -g 'github:CoolThingsInc/ct[minimum_release_age=0s]'  # 0s: without the day mise waits before it takes a new release
+<pre><code class="language-sh">mise use -g 'github:CoolThingsInc/ct[minimum_release_age=0s]'  # 0s: without the day mise waits before it takes a new release
 </code></pre>
 <p><code>ct login</code> needs a person. Ask the owner to run it and to allow it in the browser: it lasts 30 days. <code>ct</code> works only inside the VPN.</p>
 <p><code>ct --help</code> has the rest. With <code>--json</code> every command answers with one object.</p>
